@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Model artifacts
+models/
+*.pkl
+*.joblib
+*.cbm
+
+# Generated reports and temporary files
+reports/tmp/
+*.log
+
+# Generated predictions and scorer outputs
+scorer_results/
