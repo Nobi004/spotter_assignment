@@ -1,0 +1,13 @@
+# Solution dependencies (Python 3.11)
+# Install: python -m pip install -r requirements.txt
+
+# Data handling & plotting (scorer-compatible ranges from scorer_requirements.txt)
+pandas>=2.0,<3
+numpy>=1.26,<3
+matplotlib>=3.8,<4
+
+# Modeling (added with the experiment phase)
+# scikit-learn>=1.4,<2
+
+# Testing
+pytest>=8,<9
