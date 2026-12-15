@@ -103,7 +103,8 @@ def test_results_carry_boundaries_counts_and_metrics():
     frame = results_to_frame(results)
     assert list(frame.columns) == [
         "model", "fold", "train_start", "train_end", "val_start", "val_end",
-        "n_train", "n_val", "mae", "rmse", "r2", "mae_log",
+        "n_train", "n_val", "fit_seconds", "predict_seconds",
+        "mae", "rmse", "r2", "mae_log",
     ]
     assert len(frame) == len(splits)
     # arrays must not leak into the exported frame

@@ -15,6 +15,7 @@ Leakage guarantees provided here:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -38,6 +39,8 @@ class FoldResult:
     n_train: int
     n_val: int
     metrics: dict[str, float]
+    fit_seconds: float = 0.0
+    predict_seconds: float = 0.0
     y_true: np.ndarray = field(repr=False, default=None)
     y_pred: np.ndarray = field(repr=False, default=None)
 
@@ -52,6 +55,8 @@ class FoldResult:
             "val_end": self.val_end,
             "n_train": self.n_train,
             "n_val": self.n_val,
+            "fit_seconds": round(self.fit_seconds, 3),
+            "predict_seconds": round(self.predict_seconds, 4),
         }
         rec.update(self.metrics)
         return rec
@@ -72,9 +77,15 @@ def run_temporal_validation(
         y_train = train[target].to_numpy(dtype="float64")
         if not np.isfinite(y_train).all() or (y_train <= 0).any():
             raise ValueError(f"fold '{split.name}': invalid training targets")
-        model.fit(train, y_train)
 
+        t0 = time.perf_counter()
+        model.fit(train, y_train)
+        fit_seconds = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
         y_pred = np.asarray(model.predict(val), dtype="float64")
+        predict_seconds = time.perf_counter() - t0
+
         if not np.isfinite(y_pred).all():
             raise ValueError(
                 f"model '{model_name}' fold '{split.name}': non-finite predictions"
@@ -98,6 +109,8 @@ def run_temporal_validation(
                 n_train=len(train),
                 n_val=len(val),
                 metrics=compute_metrics(y_true, y_pred),
+                fit_seconds=fit_seconds,
+                predict_seconds=predict_seconds,
                 y_true=y_true,
                 y_pred=y_pred,
             )

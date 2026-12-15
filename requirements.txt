@@ -6,8 +6,11 @@ pandas>=2.0,<3
 numpy>=1.26,<3
 matplotlib>=3.8,<4
 
-# Modeling (added with the experiment phase)
-# scikit-learn>=1.4,<2
+# Modeling (Phase 4: CatBoost is the selected model; LightGBM is the
+# alternative GBDT compared against it; scikit-learn for reference utils)
+catboost>=1.2,<2
+lightgbm>=4.5,<5
+scikit-learn>=1.4,<2
 
 # Testing
 pytest>=8,<9
