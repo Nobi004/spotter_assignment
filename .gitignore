@@ -5,8 +5,8 @@ __pycache__/
 venv/
 .env
 
-# Model artifacts
-models/
+# Model artifacts (root-level only, so the src/models/ package stays tracked)
+/models/
 *.pkl
 *.joblib
 *.cbm

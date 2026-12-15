@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Assessment datasets: preserve exact bytes (byte-identical to the source zip)
+data/*.csv -text
