@@ -148,3 +148,68 @@ def test_real_pipeline_produces_finite_features():
     for col in pre.feature_names_out_:
         assert np.isfinite(out[col].to_numpy(dtype="float64")).all(), col
     assert out["weight"].min() >= 0
+
+
+# -- cross-fitting: no own-target leakage ---------------------------------
+
+def test_cross_fitting_excludes_own_target():
+    """A row's own target must not influence its own cross-fitted encoding.
+
+    Construct a deterministic case: two categories A and B where A always has
+    high targets and B always has low targets. With cross-fitting, an A-row's
+    encoding must not include its own target, so it should be strictly lower
+    than the naive full-fit encoding of that same row.
+    """
+    n = 100
+    rng = np.random.default_rng(7)
+    cats = ["A"] * (n // 2) + ["B"] * (n // 2)
+    # A targets high, B targets low, with small noise
+    y = np.where(
+        np.array(cats) == "A",
+        1000.0 + rng.normal(0, 5, n),
+        100.0 + rng.normal(0, 5, n),
+    )
+    frame = _frame([1.0] * n, cats)
+
+    pre = FoldPreprocessor([], CATEGORICAL, smoothing=1.0)
+    out = pre.fit_transform_cv(frame, y, n_folds=5, random_seed=42)
+
+    # For category A rows, cross-fitted encoding must be below the full-fit
+    # encoding (which includes the row's own high target).
+    full_fit = FoldPreprocessor([], CATEGORICAL, smoothing=1.0).fit(frame, y)
+    full_a = full_fit.target_encodings_["pickup"]["A"]
+
+    a_mask = out["pickup"] == "A"
+    cross_a_vals = out.loc[a_mask, "pickup__te"].to_numpy(dtype="float64")
+    # Every cross-fitted A encoding must be strictly below the full-fit A encoding
+    # (which is inflated by each row's own target).
+    assert (cross_a_vals < full_a).all(), (
+        f"cross-fitted A encodings {cross_a_vals[:5]}... not all below "
+        f"full-fit {full_a:.4f} — own target leaked in"
+    )
+
+    # For category B rows, cross-fitted encoding must be above the full-fit
+    # encoding (which is deflated by each row's own low target).
+    full_b = full_fit.target_encodings_["pickup"]["B"]
+    b_mask = out["pickup"] == "B"
+    cross_b_vals = out.loc[b_mask, "pickup__te"].to_numpy(dtype="float64")
+    assert (cross_b_vals > full_b).all(), (
+        f"cross-fitted B encodings {cross_b_vals[:5]}... not all above "
+        f"full-fit {full_b:.4f} — own target leaked in"
+    )
+
+
+def test_cross_fitting_stores_full_fit_for_validation():
+    """After fit_transform_cv, full-fit statistics are available for
+    transforming validation data without leakage."""
+    train = _frame([1.0, 2.0, 3.0, 4.0], ["A", "A", "B", "B"])
+    y = np.array([100.0, 100.0, 300.0, 300.0])
+    pre = FoldPreprocessor([], CATEGORICAL)
+    pre.fit_transform_cv(train, y, n_folds=2, random_seed=42)
+
+    # Validation transform uses full-fit statistics (safe — validation rows
+    # never contributed to training).
+    val = _frame([2.5], ["A"])
+    out = pre.transform(val)
+    full_a = pre.target_encodings_["pickup"]["A"]
+    assert out.loc[0, "pickup__te"] == pytest.approx(full_a)

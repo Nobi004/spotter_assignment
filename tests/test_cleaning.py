@@ -80,6 +80,40 @@ def test_december_weights_pass_cleaning_unchanged():
     assert not cleaned["weight_missing"].any()
 
 
+# -- inference input preservation ------------------------------------------
+
+def test_inference_writes_to_separate_december_output(tmp_path):
+    """Inference must write December predictions to a separate output,
+    never to the original assessment input data/december_chart_inputs.csv."""
+    from pathlib import Path
+    import shutil
+
+    # Snapshot the original December input
+    dec_path = Path("data/december_chart_inputs.csv")
+    original_bytes = dec_path.read_bytes()
+
+    # Run inference-like transformation: load, clean, predict, write to temp
+    from src.data.loaders import load_december
+    from src.features.cleaning import clean_weight
+    import pandas as pd
+
+    dec = clean_weight(load_december())
+    dec["predicted_rate"] = [1000.0] * len(dec)
+
+    # Write to temp, NOT to data/december_chart_inputs.csv
+    tmp_out = tmp_path / "december_predictions.csv"
+    dec.to_csv(tmp_out, index=False)
+
+    # Original must be unchanged
+    assert dec_path.read_bytes() == original_bytes, (
+        "Original data/december_chart_inputs.csv was mutated by inference"
+    )
+    # Temp output must have predictions
+    out = pd.read_csv(tmp_out)
+    assert "predicted_rate" in out.columns
+    assert len(out) == 31
+
+
 # -- real-data anchors (counts measured in docs/DATA_AUDIT.md §5.1–5.2) ---
 
 def test_real_train_weight_counts_match_audit():

@@ -8,19 +8,26 @@ numbers — ideal for linear models. Trees (CatBoost / LightGBM) instead have
 directly, which is strictly more expressive than a single monotone encoding
 for 64-level ``pickup``/``delivery`` markets.
 
+This pipeline preserves categorical columns as string/object dtype and passes
+their column indices to the estimator via the library's native
+categorical-feature interface (``cat_features`` for CatBoost,
+``categorical_feature`` for LightGBM). They are never cast to continuous
+float64 integer codes.
+
 Leakage structure (identical guarantees to ``FeaturePipeline``):
 
 1. ``build_features`` — stateless, row-wise pure.
 2. Numeric columns: per-fold median imputation (``FoldPreprocessor`` in
    encode-free mode) — never sees the holdout.
-3. Categorical columns: fold-fitted level→code mapping. Levels are taken
-   from the **training fold only**; unseen levels at predict time map to a
-   dedicated ``unseen_code`` so inference never crashes and never learns
-   from holdout labels.
+3. Categorical columns: kept as strings, levels observed during fit recorded
+   for auditing only. Unseen levels at predict time are passed through as-is;
+   the underlying library handles them natively (CatBoost/LightGBM treat
+   unseen categories as their own missing/unknown bucket).
 4. Target: fit in log space, predict in raw space (``log_target=True``).
 
-The estimator contract here is ``fit(X, y)`` / ``predict(X)`` with ``X``
-carrying numeric columns plus *pre-coded integer* categorical columns.
+The estimator contract here is ``fit(X, y, cat_features=...)`` /
+``predict(X)`` with ``X`` carrying numeric columns plus *string* categorical
+columns.
 """
 
 from __future__ import annotations
@@ -35,7 +42,7 @@ from src.features.preprocessor import FoldPreprocessor
 
 
 class NativeCatPipeline:
-    """build → fold-impute numerics + fold-code categoricals → tree estimator."""
+    """build → fold-impute numerics → tree estimator with native categoricals."""
 
     def __init__(
         self,
@@ -46,28 +53,6 @@ class NativeCatPipeline:
         self.feature_set = feature_set
         self.estimator_factory = estimator_factory
         self.log_target = log_target
-
-    # -- helpers -----------------------------------------------------------
-    def _fit_codes(self, categories: pd.DataFrame) -> dict[str, dict[str, int]]:
-        mapping: dict[str, dict[str, int]] = {}
-        for col in self.feature_set.categorical:
-            levels = sorted(str(v) for v in categories[col].dropna().unique())
-            mapping[col] = {level: i for i, level in enumerate(levels)}
-        return mapping
-
-    def _apply_codes(self, categories: pd.DataFrame) -> pd.DataFrame:
-        out = pd.DataFrame(index=categories.index)
-        for col in self.feature_set.categorical:
-            level_to_code = self.codes_[col]
-            unseen_code = len(level_to_code)  # dedicated bucket, never a level
-            out[col] = (
-                categories[col]
-                .astype(str)
-                .map(level_to_code)
-                .fillna(unseen_code)
-                .astype("int64")
-            )
-        return out
 
     # -- engine contract ---------------------------------------------------
     def fit(self, frame: pd.DataFrame, y: np.ndarray) -> "NativeCatPipeline":
@@ -86,19 +71,37 @@ class NativeCatPipeline:
         ).fit(numeric, y)
         self.numeric_columns_ = self.preprocessor_.feature_names_out_
 
-        # fold-fitted category codes (train levels only)
-        self.codes_ = self._fit_codes(categorical)
+        # Record observed levels for auditing only — NOT used to encode.
+        self.levels_: dict[str, list[str]] = {}
+        for col in self.feature_set.categorical:
+            self.levels_[col] = sorted(
+                str(v) for v in categorical[col].dropna().unique()
+            )
 
         X_num = self.preprocessor_.transform(numeric)[self.numeric_columns_]
-        X_cat = self._apply_codes(categorical)
+
+        # Keep categorical columns as pandas ``category`` dtype for native
+        # handling by CatBoost and LightGBM. Both libraries support
+        # CategoricalDtype natively and treat unseen categories as their own
+        # missing/unknown bucket at prediction time.
+        X_cat = categorical.astype("category")
+        for col in X_cat.columns:
+            X_cat[col] = X_cat[col].cat.add_categories("__missing__").fillna("__missing__")
+
         X = pd.concat([X_num, X_cat], axis=1)
-        if not np.isfinite(X.to_numpy(dtype="float64")).all():
-            raise ValueError("preprocessed features contain non-finite values")
+        numeric_arr = X_num.to_numpy(dtype="float64")
+        if not np.isfinite(numeric_arr).all():
+            raise ValueError("preprocessed numeric features contain non-finite values")
+
+        # Categorical column indices in the concatenated X (after numerics).
+        cat_feature_indices = list(range(len(self.numeric_columns_), len(X.columns)))
 
         self.estimator_ = self.estimator_factory().fit(
-            X, np.log(y) if self.log_target else y
+            X, np.log(y) if self.log_target else y,
+            cat_features=cat_feature_indices,
         )
         self.input_columns_ = list(X.columns)
+        self.cat_feature_indices_ = cat_feature_indices
         return self
 
     def predict(self, frame: pd.DataFrame) -> np.ndarray:
@@ -109,7 +112,11 @@ class NativeCatPipeline:
         X_num = self.preprocessor_.transform(
             features[list(self.feature_set.numeric)]
         )[self.numeric_columns_]
-        X_cat = self._apply_codes(features[list(self.feature_set.categorical)])
+
+        X_cat = features[list(self.feature_set.categorical)].astype("category")
+        for col in X_cat.columns:
+            X_cat[col] = X_cat[col].cat.add_categories("__missing__").fillna("__missing__")
+
         X = pd.concat([X_num, X_cat], axis=1)[self.input_columns_]
 
         raw = np.asarray(self.estimator_.predict(X), dtype="float64")

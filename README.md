@@ -28,10 +28,7 @@ spotter_assignment/
 python -m pip install -r requirements.txt
 ```
 
-Requires Python 3.11+. The modeling dependencies (`catboost`, `lightgbm`,
-`scikit-learn`) are installed from `requirements.txt`; `scikit-learn` is
-a listed dependency but unused by the final pipeline (pure pandas/numpy +
-CatBoost).
+Requires Python 3.11+. All dependencies are installed from `requirements.txt`.
 
 ## Reproduction commands (all run from the repository root)
 
@@ -74,7 +71,17 @@ python scripts/compare_models.py
 
 Outputs: `reports/experiment_results.csv`, `reports/primary_fold_slices.csv`.
 
-### 6. December feature-set validation (Phase 5)
+### 6. Generate report (Phase 7)
+
+```bash
+python scripts/make_report.py
+```
+
+Output: `reports/Spotter_Freight_Rate_Report.docx`.
+
+Requires `python-docx` (in `requirements.txt`).
+
+### 7. December feature-set validation (Phase 5)
 
 ```bash
 python scripts/validate_december_model.py
@@ -93,13 +100,14 @@ Trains the selected model (CatBoost native-categorical, tuned config) on all
 
 - `validation_predictions.csv` — 12,000 rows, `load_id,predicted_rate`,
   template order preserved.
-- `data/december_chart_inputs.csv` — 31 December rows with `predicted_rate`
-  filled in.
+- `reports/december_predictions.csv` — 31 December rows with `predicted_rate`
+  filled in. The original assessment input `data/december_chart_inputs.csv`
+  is read-only and is never modified.
 
 ### 8. Validate against the scorer + generate December chart
 
 ```bash
-python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
+python score.py --predictions validation_predictions.csv --december-predictions reports/december_predictions.csv
 ```
 
 Validates both artifacts against the scorer contract and writes
@@ -111,7 +119,8 @@ at `reports/candidate_december.png` for the report.
 | Artifact | Location | Description |
 |---|---|---|
 | Validation predictions | `validation_predictions.csv` | 12,000 rows, `load_id,predicted_rate`, scorer-validated |
-| December chart inputs | `data/december_chart_inputs.csv` | 31 rows, `predicted_rate` filled, scorer-validated |
+| December predictions | `reports/december_predictions.csv` | 31 rows, `predicted_rate` filled, scorer-validated |
+| December chart inputs (original, read-only) | `data/december_chart_inputs.csv` | 31 blank rows — never modified by inference |
 | December chart | `reports/candidate_december.png` | Copy of `scorer_results/candidate_december.png` |
 | Experiment results | `reports/experiment_results.csv` | MAE/RMSE/R² for all models × all 4 temporal folds |
 | Baseline results | `reports/baseline_results.csv` | Mean + log-linear baselines × 4 folds |
@@ -121,25 +130,35 @@ at `reports/candidate_december.png` for the report.
 ## Model selection
 
 The selected model for final inference is **`catboost_native`**
-(CatBoost with native categorical columns, log-target fit):
+(CatBoost with genuine native categorical handling via `cat_features`,
+log-target fit):
 
 | Model | Mean MAE | Primary-fold MAE | Primary-fold R² |
 |---|---|---|---|
-| catboost_native (selected) | **142.39** | 124.74 | 0.8249 |
+| catboost_native (selected) | **138.03** | 122.83 | 0.8256 |
 | log-linear baseline | 147.05 | 134.70 | 0.8242 |
-| lightgbm_native | 170.17 | 142.26 | 0.8228 |
-| catboost_encoded | 218.28 | 137.52 | 0.8186 |
+| catboost_encoded | 138.07 | 134.41 | 0.8234 |
+| lightgbm_native | 172.22 | 151.32 | 0.8199 |
 | mean baseline | 1,171.73 | 1,178.80 | ~0.000 |
 
 Mean MAE is averaged across the four temporal folds
 (primary + 3 rolling-origin). Full per-fold numbers in
 `reports/experiment_results.csv`.
 
+**Fold-level MAE (CatBoost vs log-linear):**
+- primary: 122.83 vs 134.70 (CatBoost wins)
+- roll_1: 147.62 vs 191.76 (CatBoost wins)
+- roll_2: 165.63 vs 134.98 (log-linear wins)
+- roll_3: 116.03 vs 126.76 (CatBoost wins)
+
+CatBoost wins MAE on 3 of 4 folds but loses roll_2. R²: CatBoost best on
+primary (0.8256 vs 0.8242) and roll_3 (0.8285 vs 0.8283), but log-linear
+wins roll_2 (0.8203 vs 0.8197). Mean MAE margin over log-linear is ~6.1%.
+
 The December chart uses a separate model trained on the
 `DECEMBER_SET` feature subset (the columns available in the December
-inputs: no lat/lon, market_index, or quote_signal). Its mean MAE across
-the four folds is 160.87 vs 142.39 for the main set — a ~13% cost from
-the December schema gap, documented in `reports/december_model_results.csv`.
+inputs: no lat/lon, market_index, or quote_signal), documented in
+`reports/december_model_results.csv`.
 
 ## Documentation
 
@@ -156,6 +175,8 @@ the December schema gap, documented in `reports/december_model_results.csv`.
 - The assessment PDF (`Freight_Rate_ML_Assessment.pdf`) referenced by the
   original README was not found in the materials; requirements were sourced
   from the provided `score.py`, the assessment README, and the mandate.
-- `validation_predictions.csv` and `data/december_chart_inputs.csv` are
-  tracked in git; fitted model artifacts (`models/`, `*.joblib`, `*.cbm`)
-  and scorer output (`scorer_results/`) are gitignored as regenerable.
+- `validation_predictions.csv` and `data/december_chart_inputs.csv` (original,
+  blank assessment input — read-only) are tracked in git; `reports/december_predictions.csv`
+  is the inference output (separate from the original input). Fitted model
+  artifacts (`models/`, `*.joblib`, `*.cbm`) and scorer output
+  (`scorer_results/`) are gitignored as regenerable.

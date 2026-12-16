@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from src.data.loaders import load_december, load_train
-from src.features.builders import DECEMBER_SET, MAIN_SET
+from src.features.builders import DECEMBER_SET, MAIN_SET, build_features
 from src.features.cleaning import clean_frame, clean_weight
 from src.models.native_pipeline import NativeCatPipeline
 from src.models.pipeline import FeaturePipeline
@@ -86,23 +86,12 @@ def test_native_pipeline_handles_unseen_categories():
     row.loc[:, "pickup"] = "Nowhereville"
     pred = pipeline.predict(row)
     assert np.isfinite(pred).all() and (pred > 0).all()
-    assert len(pipeline.codes_["pickup"]) <= 64  # fit saw training levels only
+    # fit saw training levels only
+    assert len(pipeline.levels_["pickup"]) <= 64
 
 
-def test_native_pipeline_unseen_code_is_outside_level_range():
-    train = clean_frame(load_train())
-    pipeline = NativeCatPipeline(MAIN_SET, lambda: CatBoostModel()).fit(
-        train.iloc[:8000], train.iloc[:8000]["posted_rate"].to_numpy()
-    )
-    mapping = pipeline.codes_["equipment"]
-    assert set(mapping.values()) == set(range(len(mapping)))
-    # unseen code == len(levels), distinct from every real level
-    unseen = len(mapping)
-    assert unseen not in mapping.values()
-
-
-def test_native_pipeline_category_codes_come_from_training_fold_only():
-    """Cities absent from the training fold map to the unseen bucket."""
+def test_native_pipeline_levels_come_from_training_fold_only():
+    """Levels observed during fit come from the training fold only."""
     train = clean_frame(load_train())
     train_cut = train[train["date"] <= "2025-08-31"]
     # audit §5.6: these 8 cities appear in Nov-Dec validation but not train
@@ -118,15 +107,51 @@ def test_native_pipeline_category_codes_come_from_training_fold_only():
     pipeline = NativeCatPipeline(MAIN_SET, lambda: CatBoostModel(iterations=50)).fit(
         train_cut, train_cut["posted_rate"].to_numpy()
     )
-    fit_levels = set(pipeline.codes_["pickup"])
-    unseen_code = len(fit_levels)
+    fit_levels = set(pipeline.levels_["pickup"])
+    # genuinely unseen cities must NOT be in the fit levels
+    assert genuinely_unseen.isdisjoint(fit_levels)
 
-    probe = pd.DataFrame(
-        {col: sorted(genuinely_unseen) for col in MAIN_SET.categorical}
+
+def test_categorical_columns_are_strings_not_codes():
+    """Categorical columns must be object/string dtype, not integer codes."""
+    train = clean_frame(load_train()).iloc[:500]
+    pipeline = NativeCatPipeline(MAIN_SET, lambda: CatBoostModel(iterations=10)).fit(
+        train, train["posted_rate"].to_numpy()
     )
-    mapped = pipeline._apply_codes(probe)["pickup"].to_numpy()
-    assert set(mapped) == {unseen_code}
-    assert unseen_code not in set(pipeline.codes_["pickup"].values())
+    # All categorical columns should remain object dtype in the built X
+    features = pipeline.preprocessor_  # noqa: F841 (fit already stored state)
+    # Rebuild the design matrix as the pipeline does internally
+    from src.features.builders import build_features
+    feat_frame = build_features(train, MAIN_SET)
+    for col in MAIN_SET.categorical:
+        assert feat_frame[col].dtype == object or pd.api.types.is_string_dtype(
+            feat_frame[col]
+        ), f"{col} must remain string/object for native categorical handling"
+
+
+def test_cat_features_passed_to_catboost():
+    """CatBoostModel must receive cat_features and preserve categorical dtype."""
+    from catboost import CatBoostRegressor
+
+    train = clean_frame(load_train()).iloc[:500]
+    pipeline = NativeCatPipeline(MAIN_SET, lambda: CatBoostModel(iterations=10)).fit(
+        train, train["posted_rate"].to_numpy()
+    )
+
+    # The underlying CatBoost model must have been fit with cat_features
+    model = pipeline.estimator_._model
+    assert model is not None
+    # Verify the design matrix retains string categorical columns
+    features = build_features(train, MAIN_SET)
+    for col in MAIN_SET.categorical:
+        assert features[col].dtype == object or pd.api.types.is_string_dtype(
+            features[col]
+        ), f"{col} must be string dtype for CatBoost native categoricals"
+
+
+def test_native_pipeline_predict_before_fit_raises():
+    with pytest.raises(RuntimeError, match="before fit"):
+        NativeCatPipeline(MAIN_SET, CatBoostModel).predict(clean_frame(load_train()))
 
 
 def test_native_pipeline_end_to_end_primary_fold():

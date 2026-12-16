@@ -7,7 +7,11 @@ Leakage structure:
 
 1. ``build_features`` — stateless, row-wise pure (Phase 3 design).
 2. ``FoldPreprocessor`` — **fit on the training fold only**: imputation
-   medians and smoothed target encodings never see the holdout.
+   medians never see the holdout. Smoothed target encodings for training
+   rows are generated via **cross-fitting** (``fit_transform_cv``): each
+   row's encoding uses targets from other cross-fit partitions only, never
+   its own target. Full-fit statistics are stored for transforming
+   validation/holdout data (which never contributed to training).
    Target encodings are computed in the estimator's objective space
    (``log(y)`` here, since the estimator models log-rate — D13).
 3. Estimator — fit on the preprocessed training fold only.
@@ -33,6 +37,7 @@ class FeaturePipeline:
         estimator_factory: Callable[[], object],
         smoothing: float = 20.0,
         target_space: str = "log",
+        cv_folds: int = 5,
     ) -> None:
         if target_space not in ("log", "raw"):
             raise ValueError("target_space must be 'log' or 'raw'")
@@ -40,6 +45,7 @@ class FeaturePipeline:
         self.estimator_factory = estimator_factory
         self.smoothing = smoothing
         self.target_space = target_space
+        self.cv_folds = cv_folds
 
     def _encoding_target(self, y: np.ndarray) -> np.ndarray:
         return np.log(y) if self.target_space == "log" else y
@@ -54,13 +60,20 @@ class FeaturePipeline:
             numeric_cols=list(self.feature_set.numeric),
             categorical_cols=list(self.feature_set.categorical),
             smoothing=self.smoothing,
-        ).fit(features, self._encoding_target(y))
-        self.input_columns_ = self.preprocessor_.feature_names_out_
+        )
 
-        X = self.preprocessor_.transform(features)[self.input_columns_]
+        # Cross-fitted encoding for training rows: no row's own target
+        # enters its own encoding. Full-fit statistics are stored inside
+        # fit_transform_cv for later validation transforms.
+        X = self.preprocessor_.fit_transform_cv(
+            features, self._encoding_target(y), n_folds=self.cv_folds
+        )[self.preprocessor_.feature_names_out_]
+
         if not np.isfinite(X.to_numpy(dtype="float64")).all():
             raise ValueError("preprocessed training features contain non-finite values")
-        self.estimator_ = self.estimator_factory().fit(X, y)
+        # Fit in log space to match the log-scale target encodings (D13).
+        self.estimator_ = self.estimator_factory().fit(X, self._encoding_target(y))
+        self.input_columns_ = self.preprocessor_.feature_names_out_
         return self
 
     def predict(self, frame: pd.DataFrame) -> np.ndarray:
@@ -68,7 +81,10 @@ class FeaturePipeline:
             raise RuntimeError("predict called before fit")
         features = build_features(frame, self.feature_set)
         X = self.preprocessor_.transform(features)[self.input_columns_]
-        pred = np.asarray(self.estimator_.predict(X), dtype="float64")
+        raw = np.asarray(self.estimator_.predict(X), dtype="float64")
+        pred = np.exp(raw)
         if not np.isfinite(pred).all():
             raise ValueError("pipeline produced non-finite predictions")
+        if (pred <= 0).any():
+            raise ValueError("pipeline produced non-positive predictions")
         return pred

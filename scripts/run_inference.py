@@ -5,8 +5,11 @@ Produces:
 
 1. ``validation_predictions.csv`` — 12,000 rows, ``load_id,predicted_rate``,
    template order preserved, scored by ``score.py``.
-2. ``data/december_chart_inputs.csv`` — same 31 fixed December rows with
+2. ``reports/december_predictions.csv`` — 31 fixed December rows with
    ``predicted_rate`` filled in, ready for ``score.py --december-predictions``.
+
+Original assessment inputs (including ``data/december_chart_inputs.csv``) are
+never modified. December predictions are written to a separate output file.
 
 Usage (from the repository root):
 
@@ -37,7 +40,6 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.data.loaders import (  # noqa: E402
-    DATA_DIR,
     EXPECTED_DECEMBER_ROWS,
     EXPECTED_VALIDATION_ROWS,
     load_december,
@@ -51,7 +53,9 @@ from src.models.native_pipeline import NativeCatPipeline  # noqa: E402
 from src.models.trees import CatBoostModel  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+REPORTS_DIR = REPO_ROOT / "reports"
 PREDICTIONS_OUT = REPO_ROOT / "validation_predictions.csv"
+DECEMBER_PREDICTIONS_OUT = REPORTS_DIR / "december_predictions.csv"
 
 # Tuned configuration selected in Phase 4 (see scripts/tune_trees.py + D19).
 # Held fixed for both the main and December models so the only difference
@@ -111,7 +115,8 @@ def train_and_predict_december() -> pd.DataFrame:
     """Train the December model on all training data; predict 31 December inputs.
 
     Returns a copy of the December inputs frame with ``predicted_rate`` filled
-    in, in the original column order.
+    in, in the original column order. The original ``data/december_chart_inputs.csv``
+    is read-only — predictions are written separately by the caller.
     """
     print("Loading data ...", flush=True)
     train = clean_frame(load_train())
@@ -142,14 +147,18 @@ def train_and_predict_december() -> pd.DataFrame:
 
 
 def main() -> int:
+    REPORTS_DIR.mkdir(exist_ok=True)
+
     predictions = train_and_predict_main()
     predictions.to_csv(PREDICTIONS_OUT, index=False)
     print(f"\nWrote {PREDICTIONS_OUT} ({len(predictions):,} rows)")
 
     december = train_and_predict_december()
-    december_path = DATA_DIR / "december_chart_inputs.csv"
-    december.to_csv(december_path, index=False)
-    print(f"Wrote {december_path} ({len(december):,} rows)")
+    december.to_csv(DECEMBER_PREDICTIONS_OUT, index=False)
+    print(f"Wrote {DECEMBER_PREDICTIONS_OUT} ({len(december):,} rows)")
+    print(
+        f"  (original assessment input data/december_chart_inputs.csv is unchanged)"
+    )
 
     # Final sanity: re-read and verify the predictions file matches the scorer contract.
     check = pd.read_csv(PREDICTIONS_OUT)
@@ -160,7 +169,7 @@ def main() -> int:
     print("\nAll pre-flight checks passed. Run score.py to validate against the scorer:")
     print(
         f"  python score.py --predictions {PREDICTIONS_OUT} "
-        f"--december-predictions {december_path}"
+        f"--december-predictions {DECEMBER_PREDICTIONS_OUT}"
     )
     return 0
 
