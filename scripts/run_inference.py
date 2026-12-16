@@ -60,7 +60,7 @@ DECEMBER_PREDICTIONS_OUT = REPORTS_DIR / "december_predictions.csv"
 # Tuned configuration selected in Phase 4 (see scripts/tune_trees.py + D19).
 # Held fixed for both the main and December models so the only difference
 # between them is the feature set.
-CATBOOST_PARAMS = dict(iterations=1000, learning_rate=0.05, depth=6, random_seed=42)
+CATBOOST_PARAMS = dict(iterations=1000, learning_rate=0.05, depth=8, random_seed=42)
 
 
 def _factory(feature_set) -> NativeCatPipeline:

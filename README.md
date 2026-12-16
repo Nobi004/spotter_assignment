@@ -135,9 +135,9 @@ log-target fit):
 
 | Model | Mean MAE | Primary-fold MAE | Primary-fold R² |
 |---|---|---|---|
-| catboost_native (selected) | **138.03** | 122.83 | 0.8256 |
+| catboost_native (selected) | **135.48** | 123.72 | 0.8250 |
 | log-linear baseline | 147.05 | 134.70 | 0.8242 |
-| catboost_encoded | 138.07 | 134.41 | 0.8234 |
+| catboost_encoded | 136.70 | 130.92 | 0.8239 |
 | lightgbm_native | 172.22 | 151.32 | 0.8199 |
 | mean baseline | 1,171.73 | 1,178.80 | ~0.000 |
 
@@ -146,14 +146,18 @@ Mean MAE is averaged across the four temporal folds
 `reports/experiment_results.csv`.
 
 **Fold-level MAE (CatBoost vs log-linear):**
-- primary: 122.83 vs 134.70 (CatBoost wins)
-- roll_1: 147.62 vs 191.76 (CatBoost wins)
-- roll_2: 165.63 vs 134.98 (log-linear wins)
-- roll_3: 116.03 vs 126.76 (CatBoost wins)
+- primary: 123.72 vs 134.70 (CatBoost wins)
+- roll_1: 149.20 vs 191.76 (CatBoost wins)
+- roll_2: 154.51 vs 134.98 (log-linear wins)
+- roll_3: 114.51 vs 126.76 (CatBoost wins)
 
-CatBoost wins MAE on 3 of 4 folds but loses roll_2. R²: CatBoost best on
-primary (0.8256 vs 0.8242) and roll_3 (0.8285 vs 0.8283), but log-linear
-wins roll_2 (0.8203 vs 0.8197). Mean MAE margin over log-linear is ~6.1%.
+**R² (CatBoost depth8 vs log-linear):**
+- primary: 0.8250 vs 0.8242 (CatBoost wins)
+- roll_1: 0.8097 vs 0.8001 (CatBoost wins)
+- roll_2: 0.8205 vs 0.8203 (CatBoost wins)
+- roll_3: 0.8294 vs 0.8283 (CatBoost wins)
+
+CatBoost wins MAE on 3 of 4 folds but loses roll_2. CatBoost wins R² on all 4 folds. Mean MAE margin over log-linear is ~7.9%.
 
 The December chart uses a separate model trained on the
 `DECEMBER_SET` feature subset (the columns available in the December

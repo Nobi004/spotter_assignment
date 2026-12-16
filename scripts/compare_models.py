@@ -54,7 +54,7 @@ CANDIDATES = [
         lambda: NativeCatPipeline(
             MAIN_SET,
             lambda: CatBoostModel(
-                iterations=1000, learning_rate=0.05, depth=6
+                iterations=1000, learning_rate=0.05, depth=8
             ),
         ),
     ),
@@ -72,7 +72,7 @@ CANDIDATES = [
         lambda: FeaturePipeline(
             MAIN_SET,
             lambda: CatBoostModel(
-                iterations=1000, learning_rate=0.05, depth=6
+                iterations=1000, learning_rate=0.05, depth=8
             ),
         ),
     ),
